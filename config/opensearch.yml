@@ -1,0 +1,71 @@
+{
+  "aiops-runbooks": {
+    "settings": {
+      "index": {
+        "knn": true,
+        "number_of_shards": 1,
+        "number_of_replicas": 0
+      }
+    },
+    "mappings": {
+      "properties": {
+        "embedding": {
+          "type": "knn_vector",
+          "dimension": 1024,
+          "method": {
+            "name": "hnsw",
+            "space_type": "cosinesimil",
+            "engine": "nmslib",
+            "parameters": {
+              "ef_construction": 256,
+              "m": 48
+            }
+          }
+        },
+        "id": {"type": "keyword"},
+        "title": {"type": "text"},
+        "content": {"type": "text"},
+        "service": {"type": "keyword"},
+        "category": {"type": "keyword"},
+        "severity_applies": {"type": "keyword"},
+        "tags": {"type": "keyword"}
+      }
+    }
+  },
+  "aiops-incidents": {
+    "settings": {
+      "index": {
+        "knn": true,
+        "number_of_shards": 1,
+        "number_of_replicas": 0
+      }
+    },
+    "mappings": {
+      "properties": {
+        "embedding": {
+          "type": "knn_vector",
+          "dimension": 1024,
+          "method": {
+            "name": "hnsw",
+            "space_type": "cosinesimil",
+            "engine": "nmslib",
+            "parameters": {
+              "ef_construction": 256,
+              "m": 48
+            }
+          }
+        },
+        "id": {"type": "keyword"},
+        "title": {"type": "text"},
+        "root_cause": {"type": "text"},
+        "resolution": {"type": "text"},
+        "duration_minutes": {"type": "integer"},
+        "severity": {"type": "keyword"},
+        "affected_services": {"type": "keyword"},
+        "date": {"type": "date", "format": "yyyy-MM-dd"},
+        "category": {"type": "keyword"},
+        "contributing_factors": {"type": "text"}
+      }
+    }
+  }
+}

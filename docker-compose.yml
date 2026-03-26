@@ -1,0 +1,105 @@
+version: "3.9"
+
+services:
+  # ═══════════════════════════════════════════════════════════════════
+  # OpenSearch — Vector DB for RAG (runbooks, incidents, logs)
+  # ═══════════════════════════════════════════════════════════════════
+  opensearch:
+    image: opensearchproject/opensearch:2.17.0
+    container_name: aiops-opensearch
+    environment:
+      - discovery.type=single-node
+      - OPENSEARCH_INITIAL_ADMIN_PASSWORD=${OPENSEARCH_PASSWORD:-MyStr0ng!Pass#2025}
+      - "OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m"
+      - plugins.security.disabled=false
+      - cluster.name=aiops-cluster
+    ports:
+      - "9200:9200"
+      - "9600:9600"
+    volumes:
+      - opensearch-data:/usr/share/opensearch/data
+    networks:
+      - aiops-network
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sk https://localhost:9200 -u admin:${OPENSEARCH_PASSWORD:-MyStr0ng!Pass#2025} | grep -q 'aiops-cluster'"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 30s
+
+  # ═══════════════════════════════════════════════════════════════════
+  # OpenSearch Dashboards — UI for exploring indices
+  # ═══════════════════════════════════════════════════════════════════
+  opensearch-dashboards:
+    image: opensearchproject/opensearch-dashboards:2.17.0
+    container_name: aiops-dashboards
+    environment:
+      - OPENSEARCH_HOSTS=["https://opensearch:9200"]
+      - OPENSEARCH_USERNAME=admin
+      - OPENSEARCH_PASSWORD=${OPENSEARCH_PASSWORD:-MyStr0ng!Pass#2025}
+    ports:
+      - "5601:5601"
+    networks:
+      - aiops-network
+    depends_on:
+      opensearch:
+        condition: service_healthy
+
+  # ═══════════════════════════════════════════════════════════════════
+  # Neo4j — Graph DB for service dependencies & causal chains
+  # ═══════════════════════════════════════════════════════════════════
+  neo4j:
+    image: neo4j:5.25-community
+    container_name: aiops-neo4j
+    environment:
+      - NEO4J_AUTH=neo4j/${NEO4J_PASSWORD:-aiops-demo-2025}
+      - NEO4J_PLUGINS=["apoc"]
+      - NEO4J_server_memory_heap_initial__size=256m
+      - NEO4J_server_memory_heap_max__size=512m
+    ports:
+      - "7474:7474"   # HTTP (Browser UI)
+      - "7687:7687"   # Bolt protocol
+    volumes:
+      - neo4j-data:/data
+    networks:
+      - aiops-network
+    healthcheck:
+      test: ["CMD-SHELL", "cypher-shell -u neo4j -p ${NEO4J_PASSWORD:-aiops-demo-2025} 'RETURN 1' || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 20
+      start_period: 20s
+
+  # ═══════════════════════════════════════════════════════════════════
+  # AIOps Dashboard — FastAPI + React (runs real LangGraph pipeline)
+  # ═══════════════════════════════════════════════════════════════════
+  aiops-pipeline:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: aiops-pipeline
+    env_file:
+      - .env
+    environment:
+      - OPENSEARCH_ENDPOINT=https://opensearch:9200
+      - NEO4J_URI=bolt://neo4j:7687
+    ports:
+      - "8080:8000"
+    volumes:
+      - ./output:/app/output
+      - ./data:/app/data:ro
+    networks:
+      - aiops-network
+    depends_on:
+      opensearch:
+        condition: service_healthy
+      neo4j:
+        condition: service_healthy
+
+volumes:
+  opensearch-data:
+  neo4j-data:
+
+networks:
+  aiops-network:
+    driver: bridge

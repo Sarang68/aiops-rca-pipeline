@@ -1,0 +1,98 @@
+[
+  {
+    "id": "INC-2024-0712",
+    "title": "Redis Cache Eviction Causing Checkout Slowdown",
+    "root_cause": "Redis maxmemory reached due to unbounded session cache. Eviction storm caused 10x cache miss rate, overloading PostgreSQL.",
+    "resolution": "Increased Redis maxmemory from 2GB to 4GB. Added TTL of 30min to all session keys. Deployed cache-warming script.",
+    "duration_minutes": 28,
+    "severity": "high",
+    "affected_services": ["redis-cache", "user-service", "checkout-ui"],
+    "date": "2024-07-12",
+    "category": "database",
+    "contributing_factors": ["No TTL on session keys", "Traffic spike from marketing campaign"]
+  },
+  {
+    "id": "INC-2024-0847",
+    "title": "Payment Service Outage — DB Connection Pool Exhaustion",
+    "root_cause": "Connection pool exhaustion due to leaked connections after v2.3.1 deployment. New ORM config removed connection timeout, causing connections to accumulate.",
+    "resolution": "Rolled back to v2.3.0, patched connection leak in ORM config, redeployed as v2.3.2 with connection timeout of 30s.",
+    "duration_minutes": 47,
+    "severity": "critical",
+    "affected_services": ["payment-api", "checkout-ui", "order-processor"],
+    "date": "2024-08-15",
+    "category": "database",
+    "contributing_factors": ["Missing connection timeout", "No pre-deploy connection pool monitoring", "Deployment during peak hours"]
+  },
+  {
+    "id": "INC-2024-0912",
+    "title": "Latency Spike — us-east-1c AZ Degradation",
+    "root_cause": "AWS networking issue in us-east-1c causing 10x inter-AZ latency. Affected all services with pods in that zone.",
+    "resolution": "Drained traffic from us-east-1c using service mesh routing weights. AWS resolved underlying network issue within 45 minutes.",
+    "duration_minutes": 23,
+    "severity": "high",
+    "affected_services": ["api-gateway", "user-service", "inventory-service"],
+    "date": "2024-09-02",
+    "category": "network",
+    "contributing_factors": ["No automatic AZ failover", "Services not zone-aware"]
+  },
+  {
+    "id": "INC-2024-1015",
+    "title": "Kafka Consumer Lag — Order Processing Delayed",
+    "root_cause": "Dead letter queue not configured. Poison message caused consumer to crash-loop, stopping all partition processing.",
+    "resolution": "Manually skipped poison message offset. Added DLQ configuration. Deployed consumer with error handling for malformed messages.",
+    "duration_minutes": 52,
+    "severity": "high",
+    "affected_services": ["order-processor", "notification-service", "kafka-cluster"],
+    "date": "2024-10-15",
+    "category": "infrastructure",
+    "contributing_factors": ["No DLQ", "No schema validation on producer", "Single consumer instance"]
+  },
+  {
+    "id": "INC-2024-1108",
+    "title": "TLS Certificate Expired — API Gateway 502",
+    "root_cause": "cert-manager renewal failed silently due to DNS challenge timeout. Certificate expired, causing TLS handshake failures on all inbound traffic.",
+    "resolution": "Manually renewed certificate via certbot. Restarted envoy proxy. Fixed DNS challenge configuration. Added cert expiry alerting at 14-day threshold.",
+    "duration_minutes": 18,
+    "severity": "critical",
+    "affected_services": ["api-gateway", "checkout-ui"],
+    "date": "2024-11-08",
+    "category": "network",
+    "contributing_factors": ["Silent cert-manager failure", "No expiry alerting", "Single certificate for all services"]
+  },
+  {
+    "id": "INC-2025-0103",
+    "title": "OOMKilled Pods — Inventory Service Memory Leak",
+    "root_cause": "Unbounded in-memory cache in inventory-service v4.1 causing heap exhaustion. Cache stored full product objects without eviction policy.",
+    "resolution": "Added cache eviction policy (LRU, max 10k entries). Increased memory limit from 2GB to 3GB as interim. Deployed v4.1.1 with bounded cache.",
+    "duration_minutes": 35,
+    "severity": "high",
+    "affected_services": ["inventory-service", "product-catalog"],
+    "date": "2025-01-03",
+    "category": "application",
+    "contributing_factors": ["No cache size limit", "No memory usage alerting on trend", "Large product objects (avg 15KB)"]
+  },
+  {
+    "id": "INC-2025-0201",
+    "title": "Disk Full on Worker Nodes — Pod Evictions",
+    "root_cause": "Application debug logging left enabled after troubleshooting session. Log files grew to 80GB in 48 hours, filling /var/log partition.",
+    "resolution": "Disabled debug logging. Cleaned up log files. Added logrotate config with 1GB max size and 7-day retention. Added disk usage alerting.",
+    "duration_minutes": 15,
+    "severity": "medium",
+    "affected_services": ["inventory-service", "product-catalog", "user-service"],
+    "date": "2025-02-01",
+    "category": "infrastructure",
+    "contributing_factors": ["Debug logging left on", "No log rotation", "No disk usage monitoring"]
+  },
+  {
+    "id": "INC-2025-0228",
+    "title": "API Rate Limiting — Third-Party Payment Gateway",
+    "root_cause": "Retry storm amplification: circuit breaker was disabled during maintenance, causing exponential retry cascade against payment gateway API.",
+    "resolution": "Re-enabled circuit breaker. Added exponential backoff with jitter. Implemented request queue with rate limiting at 100 req/s.",
+    "duration_minutes": 22,
+    "severity": "high",
+    "affected_services": ["payment-api", "checkout-ui", "order-processor"],
+    "date": "2025-02-28",
+    "category": "application",
+    "contributing_factors": ["Circuit breaker disabled", "No backoff on retries", "No rate limiting on outbound calls"]
+  }
+]

@@ -1,0 +1,92 @@
+[
+  {
+    "id": "RB-001",
+    "title": "High CPU on Kubernetes Pods",
+    "content": "When pod CPU exceeds 90% for >5min: 1) Check for resource contention via kubectl top pods. 2) Review recent deployments for regression — check kubectl rollout history. 3) Check HPA configuration — may need to increase maxReplicas. 4) If single pod, check for infinite loops in application logs. 5) Restart pod if unresponsive: kubectl delete pod <name> --grace-period=30. 6) Scale horizontally: kubectl scale deployment <name> --replicas=<N>. 7) If cluster-wide, check node capacity: kubectl describe nodes | grep -A5 'Allocated resources'.",
+    "service": "kubernetes",
+    "category": "infrastructure",
+    "severity_applies": ["high", "critical"],
+    "tags": ["cpu", "kubernetes", "pod", "scaling", "hpa"]
+  },
+  {
+    "id": "RB-002",
+    "title": "Database Connection Pool Exhaustion",
+    "content": "Connection pool exhaustion symptoms: HTTP 503 errors, increasing latency, connection timeout errors in app logs. Steps: 1) Check active connections: SELECT count(*) FROM pg_stat_activity WHERE state != 'idle'. 2) Identify long-running queries: SELECT pid, now() - pg_stat_activity.query_start AS duration, query FROM pg_stat_activity WHERE state != 'idle' ORDER BY duration DESC LIMIT 10. 3) Kill idle-in-transaction sessions older than 5min: SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE state = 'idle in transaction' AND query_start < now() - interval '5 minutes'. 4) Increase pool size in application config (max_pool_size). 5) Check for connection leaks in application code — look for unclosed connections in try/finally blocks. 6) Monitor with: SELECT max_conn, used, max_conn - used AS available FROM (SELECT count(*) AS used FROM pg_stat_activity) t1, (SELECT setting::int AS max_conn FROM pg_settings WHERE name = 'max_connections') t2.",
+    "service": "postgresql",
+    "category": "database",
+    "severity_applies": ["high", "critical"],
+    "tags": ["database", "connection-pool", "postgresql", "503", "timeout"]
+  },
+  {
+    "id": "RB-003",
+    "title": "Network Latency Spike Between Services",
+    "content": "When inter-service latency exceeds p99 baseline by 3x: 1) Check if issue is zone-specific via service mesh telemetry — compare latencies across AZs. 2) Verify no NIC saturation on host: ethtool -S <iface> | grep -i error. 3) Check for DNS resolution delays: dig @<dns-server> <service>.prod.internal — baseline is <5ms, alert if >100ms. 4) Review iptables/security group changes in last 24h. 5) Check for noisy neighbor on shared infrastructure — correlate with cloud provider status page. 6) Failover to backup AZ if zone-specific: update service mesh routing weights. 7) Check MTU settings if packet fragmentation suspected: ping -M do -s 1472 <target>.",
+    "service": "networking",
+    "category": "network",
+    "severity_applies": ["medium", "high", "critical"],
+    "tags": ["latency", "network", "dns", "zone", "az"]
+  },
+  {
+    "id": "RB-004",
+    "title": "Memory Leak in Java Microservice",
+    "content": "Indicators: OOMKilled pods, heap usage climbing without release, increasing GC pause times. Steps: 1) Capture heap dump before OOM: jmap -dump:live,format=b,file=/tmp/heap.hprof <pid>. 2) Analyze with Eclipse MAT — check dominator tree for large retained sets. 3) Check for unclosed resources: DB connections, HTTP clients, file handles — use try-with-resources. 4) Review recent code changes in suspect service — git log --since='3 days ago'. 5) Temporary fix: increase memory limits in deployment YAML and schedule rolling restart. 6) Long-term: fix leak in code and deploy patched version. 7) Add -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/tmp to JVM args for automatic dump capture.",
+    "service": "jvm-services",
+    "category": "application",
+    "severity_applies": ["medium", "high"],
+    "tags": ["memory", "leak", "oom", "java", "heap", "gc"]
+  },
+  {
+    "id": "RB-005",
+    "title": "SSL/TLS Certificate Expiry",
+    "content": "TLS handshake failures across multiple services. 1) Identify expiring cert: openssl s_client -connect <host>:443 -servername <host> 2>/dev/null | openssl x509 -noout -dates. 2) Check cert-manager logs: kubectl logs -n cert-manager deployment/cert-manager --tail=100. 3) If cert-manager failed: check ACME challenge completion, DNS propagation, rate limits. 4) Manual renewal: certbot renew --cert-name <domain> or request new cert via AWS ACM. 5) Restart nginx/envoy proxy to pick up new cert: kubectl rollout restart deployment/<proxy>. 6) Verify: curl -vI https://<host> 2>&1 | grep -E 'expire|subject|issuer'. 7) Add monitoring: check cert expiry weekly, alert at 30 days.",
+    "service": "tls",
+    "category": "network",
+    "severity_applies": ["critical"],
+    "tags": ["ssl", "tls", "certificate", "expiry", "handshake"]
+  },
+  {
+    "id": "RB-006",
+    "title": "Kafka Consumer Lag Spike",
+    "content": "Consumer group lag exceeding threshold indicates processing bottleneck. 1) Check lag: kafka-consumer-groups --bootstrap-server <broker>:9092 --group <group> --describe. 2) Identify slow partitions — lag concentrated vs distributed. 3) Check consumer instance health: are all consumers in the group alive? 4) Check for rebalancing storms: look for 'JoinGroup' and 'SyncGroup' in consumer logs. 5) If processing is slow: check downstream dependencies (DB, external APIs). 6) Scale consumers: increase partition count AND consumer instances. 7) If poison message: check DLQ, manually skip offset if needed. 8) Temporary: increase max.poll.records to process larger batches.",
+    "service": "kafka",
+    "category": "infrastructure",
+    "severity_applies": ["medium", "high"],
+    "tags": ["kafka", "consumer", "lag", "messaging", "queue"]
+  },
+  {
+    "id": "RB-007",
+    "title": "Redis Cache Eviction Storm",
+    "content": "High eviction rate causing cache miss storm and downstream overload. 1) Check memory: redis-cli INFO memory | grep used_memory_human. 2) Check eviction policy: redis-cli CONFIG GET maxmemory-policy. 3) Identify large keys: redis-cli --bigkeys --memkeys. 4) Check if new service is overusing cache — MONITOR for 10 seconds to see write patterns. 5) Increase maxmemory if host has capacity. 6) Switch to allkeys-lru if using volatile-lru and keys lack TTL. 7) Add TTL to all cache entries — default 1h for sessions, 15min for computed values. 8) Consider Redis Cluster if single-node capacity insufficient.",
+    "service": "redis",
+    "category": "database",
+    "severity_applies": ["medium", "high"],
+    "tags": ["redis", "cache", "eviction", "memory", "miss"]
+  },
+  {
+    "id": "RB-008",
+    "title": "Disk Space Exhaustion on Nodes",
+    "content": "Node disk usage exceeding 85% — risk of pod eviction and data loss. 1) Identify largest directories: du -sh /var/log/* /var/lib/docker/* /tmp/* | sort -rh | head -20. 2) Check for runaway log files: find /var/log -name '*.log' -size +1G. 3) Clean up old container images: docker system prune -a --filter 'until=72h'. 4) Check for large emptyDir volumes: kubectl get pods -o json | jq '.items[].spec.volumes[] | select(.emptyDir)'. 5) Rotate and compress logs: logrotate --force /etc/logrotate.conf. 6) If persistent volumes full: resize PVC (if CSI supports it) or migrate data. 7) Set up alerts at 70%, 80%, 90% thresholds.",
+    "service": "infrastructure",
+    "category": "infrastructure",
+    "severity_applies": ["medium", "high", "critical"],
+    "tags": ["disk", "storage", "space", "log", "node"]
+  },
+  {
+    "id": "RB-009",
+    "title": "API Rate Limiting Triggered",
+    "content": "External API or internal rate limiter rejecting requests (HTTP 429). 1) Check which service is being rate-limited: grep '429' /var/log/nginx/access.log | awk '{print $1}' | sort | uniq -c | sort -rn. 2) Identify if it's a single client or distributed: check X-Forwarded-For headers. 3) If external API limit: implement exponential backoff, add request queue. 4) If internal rate limiter: review limiter config — may need to increase burst allowance. 5) Check for retry storms: disabled/misconfigured circuit breakers causing amplification. 6) Add jitter to retry logic: random delay between 0 and retry_interval. 7) Cache responses where possible to reduce outbound calls.",
+    "service": "api",
+    "category": "application",
+    "severity_applies": ["medium", "high"],
+    "tags": ["rate-limit", "429", "throttle", "api", "retry"]
+  },
+  {
+    "id": "RB-010",
+    "title": "Database Replication Lag",
+    "content": "Replica lag exceeding acceptable threshold causing stale reads. 1) Check lag: SELECT EXTRACT(EPOCH FROM (now() - pg_last_xact_replay_timestamp()))::int AS lag_seconds. 2) Check for long-running queries on replica blocking replay. 3) Check network between primary and replica: latency, bandwidth. 4) Check WAL generation rate on primary: pg_stat_wal — may need to increase max_wal_senders. 5) Check replica resources: CPU, I/O — may be under-provisioned. 6) If lag is critical: temporarily route reads to primary (accept higher load). 7) If persistent: consider adding another replica to distribute read load.",
+    "service": "postgresql",
+    "category": "database",
+    "severity_applies": ["medium", "high"],
+    "tags": ["replication", "lag", "replica", "postgresql", "wal"]
+  }
+]

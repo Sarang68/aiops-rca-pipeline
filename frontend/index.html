@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>AIOps RCA Pipeline — Live Demo</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:#0A0E17;font-family:'SF Mono','JetBrains Mono','Fira Code',monospace;color:#E2E8F0;font-size:13px}
+#root{min-height:100vh}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.4}}
+@keyframes fadeIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+@keyframes spin{to{transform:rotate(360deg)}}
+::-webkit-scrollbar{width:6px}
+::-webkit-scrollbar-track{background:#0A0E17}
+::-webkit-scrollbar-thumb{background:#1E293B;border-radius:3px}
+.card{background:#111827;border:1px solid #1E293B;border-radius:12px;padding:20px;cursor:pointer;transition:all .2s;position:relative;overflow:hidden}
+.card:hover{border-color:#3B82F6;transform:translateY(-2px)}
+.fade-in{animation:fadeIn .5s ease-out}
+.sys{font-family:system-ui,-apple-system,sans-serif}
+.badge{padding:2px 8px;border-radius:4px;font-size:10px;font-weight:700;text-transform:uppercase}
+.spinner{width:14px;height:14px;border:2px solid #334155;border-top-color:#3B82F6;border-radius:50%;animation:spin .8s linear infinite;display:inline-block}
+.live-dot{width:8px;height:8px;border-radius:50%;background:#EF4444;animation:pulse 1.5s infinite;display:inline-block;margin-right:6px}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script>
+"use strict";
+const h=React.createElement,{useState,useEffect,useCallback,useRef}=React;
+
+const API_BASE=window.location.origin;
+
+const SEV_C={critical:{bg:"#DC2626",t:"#FFF"},high:{bg:"#EA580C",t:"#FFF"},medium:{bg:"#CA8A04",t:"#FFF"},low:{bg:"#16A34A",t:"#FFF"}};
+const RISK_C={low:"#16A34A",medium:"#CA8A04",high:"#DC2626"};
+const DOM_I={database:"\uD83D\uDDC4\uFE0F",network:"\uD83C\uDF10",application:"\uD83D\uDCE6",infrastructure:"\u2699\uFE0F"};
+
+const SCENARIO_META={
+  "db-pool":{name:"DB Connection Pool Exhaustion",icon:"\uD83D\uDDC4\uFE0F",sevHint:"critical"},
+  "network-az":{name:"Network Latency Spike (AZ Degradation)",icon:"\uD83C\uDF10",sevHint:"high"},
+  "memory-leak":{name:"Application Memory Leak (OOMKilled)",icon:"\uD83D\uDCE6",sevHint:"high"},
+};
+
+function Badge({text,bg,color}){
+  return h("span",{className:"badge",style:{background:bg,color:color||"#FFF"}},text);
+}
+
+function InfoBox({label,value,color,icon}){
+  return h("div",{style:{background:"#111827",borderRadius:8,padding:"8px 12px"}},
+    h("div",{style:{fontSize:10,color:"#64748B",marginBottom:3,textTransform:"uppercase"}},label),
+    h("div",{className:"sys",style:{fontSize:12,fontWeight:600,color:color||"#E2E8F0"}},icon?h("span",{style:{marginRight:6}},icon):null,value));
+}
+
+function Section({title,subtitle,visible,children}){
+  if(!visible)return null;
+  return h("div",{className:"fade-in",style:{marginBottom:20}},
+    h("div",{style:{display:"flex",alignItems:"baseline",gap:10,marginBottom:10}},
+      h("div",{style:{fontSize:14,fontWeight:700}},title),
+      subtitle?h("div",{style:{fontSize:11,color:"#64748B"}},subtitle):null),children);
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// MAIN APP
+// ═══════════════════════════════════════════════════════════════════
+
+function App(){
+  const[scenarios,setScenarios]=useState(null);
+  const[health,setHealth]=useState(null);
+  const[running,setRunning]=useState(false);
+  const[scenarioId,setScenarioId]=useState(null);
+  const[elapsed,setElapsed]=useState(0);
+  const[steps,setSteps]=useState([]);
+  const[startData,setStartData]=useState(null);
+  const[error,setError]=useState(null);
+  const[complete,setComplete]=useState(null);
+  const timerRef=useRef(null);
+  const panelRef=useRef(null);
+
+  // Fetch health + scenarios on mount
+  useEffect(()=>{
+    fetch(API_BASE+"/api/health").then(r=>r.json()).then(setHealth).catch(()=>setHealth({status:"unreachable"}));
+    fetch(API_BASE+"/api/scenarios").then(r=>r.json()).then(setScenarios).catch(()=>{});
+  },[]);
+
+  // Auto-scroll
+  useEffect(()=>{if(panelRef.current)panelRef.current.scrollTop=panelRef.current.scrollHeight},[steps]);
+
+  const runScenario=useCallback((sid)=>{
+    setScenarioId(sid);setRunning(true);setSteps([]);setStartData(null);setError(null);setComplete(null);setElapsed(0);
+    const t0=Date.now();
+    timerRef.current=setInterval(()=>setElapsed(Date.now()-t0),100);
+
+    const es=new EventSource(API_BASE+"/api/pipeline/run/"+sid);
+
+    es.addEventListener("pipeline_start",(ev)=>{
+      setStartData(JSON.parse(ev.data));
+    });
+
+    es.addEventListener("step_complete",(ev)=>{
+      const d=JSON.parse(ev.data);
+      setSteps(prev=>[...prev,d]);
+    });
+
+    es.addEventListener("pipeline_complete",(ev)=>{
+      const d=JSON.parse(ev.data);
+      setComplete(d);setRunning(false);clearInterval(timerRef.current);
+      es.close();
+    });
+
+    es.addEventListener("error_event",(ev)=>{
+      // named error event from our SSE
+      try{setError(JSON.parse(ev.data).message)}catch(e){setError("Pipeline error")}
+      setRunning(false);clearInterval(timerRef.current);es.close();
+    });
+
+    es.onerror=()=>{
+      if(running){setError("Connection to pipeline lost");setRunning(false);clearInterval(timerRef.current)}
+      es.close();
+    };
+  },[]);
+
+  const reset=()=>{setScenarioId(null);setRunning(false);setSteps([]);setStartData(null);setError(null);setComplete(null);setElapsed(0);clearInterval(timerRef.current)};
+
+  const isReady=health&&health.status==="ready";
+
+  // ── HEADER ──
+  const header=h("div",{style:{background:"linear-gradient(135deg,#0F172A,#1E293B)",borderBottom:"1px solid #1E3A5F",padding:"16px 24px",display:"flex",alignItems:"center",justifyContent:"space-between"}},
+    h("div",{style:{display:"flex",alignItems:"center",gap:14}},
+      h("div",{style:{width:36,height:36,borderRadius:8,background:"linear-gradient(135deg,#3B82F6,#8B5CF6)",display:"flex",alignItems:"center",justifyContent:"center",fontSize:18}},"\uD83D\uDD27"),
+      h("div",null,
+        h("div",{style:{fontSize:15,fontWeight:700,letterSpacing:.5}},"AIOps RCA Pipeline"),
+        h("div",{style:{fontSize:11,color:"#64748B",marginTop:1}},
+          h("span",{className:"live-dot"}),
+          "LIVE \u2014 LangGraph \u00B7 AWS Bedrock \u00B7 OpenSearch \u00B7 Neo4j"))),
+    h("div",{style:{display:"flex",alignItems:"center",gap:16}},
+      // Health indicator
+      h("div",{style:{display:"flex",alignItems:"center",gap:6}},
+        h("div",{style:{width:8,height:8,borderRadius:"50%",background:isReady?"#16A34A":health?"#EAB308":"#64748B"}}),
+        h("span",{style:{fontSize:11,color:"#94A3B8"}},isReady?"All Systems Ready":health?"Initializing...":"Connecting...")),
+      running?h("div",{style:{display:"flex",alignItems:"center",gap:8}},
+        h("span",{className:"spinner"}),
+        h("span",{style:{fontSize:12,color:"#94A3B8"}},(elapsed/1000).toFixed(1)+"s")):null,
+      scenarioId?h("button",{onClick:reset,style:{background:"#1E293B",border:"1px solid #334155",borderRadius:6,color:"#94A3B8",padding:"6px 14px",cursor:"pointer",fontSize:12}},"\u2190 Back"):null));
+
+  // ── SCENARIO SELECTOR ──
+  if(!scenarioId){
+    return h("div",null,header,
+      h("div",{style:{maxWidth:960,margin:"0 auto",padding:"40px 24px"}},
+        h("div",{style:{textAlign:"center",marginBottom:40}},
+          h("h1",{style:{fontSize:28,fontWeight:800,background:"linear-gradient(135deg,#3B82F6,#8B5CF6)",WebkitBackgroundClip:"text",WebkitTextFillColor:"transparent",marginBottom:8}},"LLM-Powered Root Cause Analysis"),
+          h("p",{className:"sys",style:{color:"#64748B",fontSize:14,maxWidth:640,margin:"0 auto"}},
+            "Select an incident scenario to run the ",h("strong",null,"real")," multi-agent pipeline. Each call hits AWS Bedrock (Claude), retrieves from OpenSearch (RAG), and traverses Neo4j (graph) live.")),
+
+        !isReady?h("div",{style:{textAlign:"center",padding:40}},
+          h("span",{className:"spinner",style:{width:24,height:24,borderWidth:3}}),
+          h("p",{className:"sys",style:{color:"#94A3B8",marginTop:16,fontSize:13}},"Waiting for backend services...",
+            h("br"),h("span",{style:{fontSize:11}},"Make sure docker compose is running and server.py is started"))):
+
+        h("div",{style:{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:16}},
+          Object.entries(SCENARIO_META).map(([sid,meta])=>{
+            const sc=scenarios?scenarios[sid]:null;
+            const sv=SEV_C[meta.sevHint]||SEV_C.high;
+            return h("div",{key:sid,className:"card",onClick:()=>runScenario(sid)},
+              h("div",{style:{position:"absolute",top:0,left:0,right:0,height:3,background:sv.bg}}),
+              h("div",{style:{display:"flex",alignItems:"center",gap:8,marginBottom:12}},
+                h("span",{style:{fontSize:20}},meta.icon),
+                h(Badge,{text:meta.sevHint,bg:sv.bg})),
+              h("div",{className:"sys",style:{fontSize:14,fontWeight:700,marginBottom:8}},meta.name),
+              h("div",{className:"sys",style:{fontSize:12,color:"#64748B",lineHeight:1.5,marginBottom:12}},
+                sc?sc.description:"Loading..."),
+              sc?h("div",{style:{display:"flex",gap:6,flexWrap:"wrap"}},
+                h("span",{style:{background:"#1E293B",padding:"2px 8px",borderRadius:4,fontSize:10,color:"#94A3B8"}},sc.source),
+                h("span",{style:{background:"#1E293B",padding:"2px 8px",borderRadius:4,fontSize:10,color:"#94A3B8"}},sc.service)):null,
+              h("div",{style:{marginTop:16,textAlign:"center"}},
+                h("span",{style:{color:"#3B82F6",fontSize:12,fontWeight:600}},"\u25B6 Run Live Pipeline")));
+          })),
+
+        // Architecture bar
+        h("div",{style:{marginTop:48,background:"#111827",border:"1px solid #1E293B",borderRadius:12,padding:24}},
+          h("div",{style:{fontSize:13,fontWeight:700,color:"#94A3B8",marginBottom:16,textTransform:"uppercase",letterSpacing:1}},"Live Pipeline Architecture"),
+          h("div",{style:{display:"flex",alignItems:"center",justifyContent:"center",gap:8,flexWrap:"wrap"}},
+            ["Alert Ingestion","Triage Agent","Specialist Agent","Root Cause Analyzer","Remediation Engine"].map((st,i)=>
+              h("div",{key:st,style:{display:"flex",alignItems:"center",gap:8}},
+                h("div",{style:{background:"#1E293B",border:"1px solid #334155",borderRadius:8,padding:"8px 14px",fontSize:11,whiteSpace:"nowrap"}},st),
+                i<4?h("span",{style:{color:"#334155",fontSize:16}},"\u2192"):null))),
+          h("div",{style:{display:"flex",justifyContent:"center",gap:20,marginTop:16,fontSize:11,color:"#475569"}},
+            h("span",null,"\u2601\uFE0F AWS Bedrock (Claude 3.5 Sonnet + Haiku)"),
+            h("span",null,"\uD83D\uDD0D OpenSearch Serverless"),
+            h("span",null,"\uD83D\uDD78\uFE0F Neo4j Graph DB"),
+            h("span",null,"\uD83D\uDCCA OpenTelemetry")))
+      ));
+  }
+
+  // ── PIPELINE EXECUTION VIEW ──
+  const triageStep=steps.find(s=>s.triage);
+  const specialistStep=steps.find(s=>s.specialist);
+  const rcaStep=steps.find(s=>s.rca);
+  const remStep=steps.find(s=>s.remediation);
+
+  const stepNames=steps.map(s=>s.node);
+  const activeStep=running?steps.length:steps.length;
+
+  const meta=SCENARIO_META[scenarioId]||{name:"Unknown"};
+
+  const left=h("div",{style:{background:"#0F172A",borderRight:"1px solid #1E293B",padding:20,overflowY:"auto"}},
+    // Alert info
+    h("div",{style:{background:"#111827",border:"1px solid "+(SEV_C[meta.sevHint]||SEV_C.high).bg+"40",borderRadius:10,padding:14,marginBottom:20}},
+      h("div",{style:{display:"flex",alignItems:"center",gap:8,marginBottom:8}},
+        h(Badge,{text:meta.sevHint,bg:(SEV_C[meta.sevHint]||SEV_C.high).bg}),
+        startData?h("span",{style:{fontSize:11,color:"#64748B"}},startData.source):null),
+      h("div",{className:"sys",style:{fontSize:13,fontWeight:700,marginBottom:4}},startData?startData.alert_name:meta.name),
+      h("div",{style:{fontSize:11,color:"#64748B"}},startData?startData.service:"")),
+
+    // Pipeline Progress
+    h("div",{style:{fontSize:11,fontWeight:700,color:"#64748B",marginBottom:12,textTransform:"uppercase",letterSpacing:1}},"Pipeline Progress"),
+    ["triage","specialist","rca","remediation"].map((label,i)=>{
+      const nodeNames={triage:"triage",specialist:["infra_agent","app_agent","network_agent","db_agent"],rca:"rca",remediation:"remediation"};
+      const matchedStep=steps.find(s=>{
+        const nn=nodeNames[label];
+        return Array.isArray(nn)?nn.includes(s.node):s.node===nn;
+      });
+      const isDone=!!matchedStep;
+      const isActive=running&&!isDone&&(i===0||(i>0&&steps.length===i));
+      const dispLabels={triage:"Triage Agent",specialist:"Specialist Agent",rca:"Root Cause Analysis",remediation:"Remediation Engine"};
+
+      return h("div",{key:label,style:{display:"flex",alignItems:"center",gap:10,marginBottom:4,padding:"8px 10px",borderRadius:8,background:isActive?"#1E293B":"transparent",transition:"all .3s"}},
+        h("div",{style:{width:22,height:22,borderRadius:"50%",display:"flex",alignItems:"center",justifyContent:"center",fontSize:11,fontWeight:700,background:isDone?"#16A34A":isActive?"#3B82F6":"#1E293B",color:isDone||isActive?"#FFF":"#475569",boxShadow:isActive?"0 0 12px #3B82F640":"none"}},
+          isDone?"\u2713":isActive?h("span",{className:"spinner",style:{width:12,height:12,borderWidth:2}}):i+1),
+        h("div",null,
+          h("div",{style:{fontSize:12,fontWeight:isDone||isActive?600:400,color:!isDone&&!isActive?"#475569":"#E2E8F0"}},dispLabels[label]),
+          isDone?h("div",{style:{fontSize:10,color:"#16A34A",marginTop:1}},matchedStep.elapsed_seconds+"s"):null,
+          isActive?h("div",{style:{fontSize:10,color:"#3B82F6",marginTop:1}},"Calling Bedrock..."):null));
+    }),
+
+    // Live metrics
+    startData&&startData.metrics?h("div",{style:{marginTop:20,background:"#111827",borderRadius:8,padding:12}},
+      h("div",{style:{fontSize:10,fontWeight:700,color:"#64748B",marginBottom:8,textTransform:"uppercase"}},"Alert Metrics"),
+      Object.entries(startData.metrics).map(([k,v])=>
+        h("div",{key:k,style:{display:"flex",justifyContent:"space-between",padding:"3px 0",borderBottom:"1px solid #1E293B"}},
+          h("span",{style:{fontSize:11,color:"#64748B"}},k.replace(/_/g," ")),
+          h("span",{style:{fontSize:11,fontWeight:600,color:"#E2E8F0"}},""+v)))):null
+  );
+
+  const right=h("div",{ref:panelRef,style:{overflowY:"auto",padding:24}},
+
+    // Error
+    error?h("div",{style:{background:"#DC262620",border:"1px solid #DC262640",borderRadius:8,padding:16,marginBottom:20}},
+      h("div",{style:{color:"#EF4444",fontWeight:700,marginBottom:4}},"Pipeline Error"),
+      h("div",{className:"sys",style:{color:"#FCA5A5",fontSize:12}},error)):null,
+
+    // Logs
+    startData?h(Section,{title:"\uD83D\uDCCB Alert Logs (from live alert)",visible:true},
+      h("div",{style:{background:"#0D1117",borderRadius:8,padding:12,fontSize:11,lineHeight:1.8}},
+        startData.logs.map((l,i)=>
+          h("div",{key:i},
+            h("span",{style:{color:"#475569"}},l.substring(11,19))," ",
+            h("span",{style:{color:l.includes("ERROR")?"#EF4444":l.includes("WARN")?"#EAB308":"#22D3EE",fontWeight:600}},
+              l.includes("ERROR")?"ERROR":l.includes("WARN")?"WARN ":"INFO "),
+            " ",h("span",{style:{color:"#CBD5E1"}},l.substring(l.indexOf(" - ")+3||26)))))):null,
+
+    // TRIAGE (real LLM output)
+    h(Section,{title:"\uD83C\uDFAF Triage Agent Result",visible:!!triageStep,
+      subtitle:triageStep?"Claude Haiku \u00B7 "+triageStep.elapsed_seconds+"s \u00B7 Confidence: "+(triageStep.triage.confidence*100).toFixed(0)+"%":""},
+      triageStep?h("div",null,
+        h("div",{style:{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12,marginBottom:12}},
+          h(InfoBox,{label:"Severity",value:triageStep.triage.severity.toUpperCase(),color:(SEV_C[triageStep.triage.severity]||{}).bg}),
+          h(InfoBox,{label:"Domain",value:triageStep.triage.domain,icon:DOM_I[triageStep.triage.domain]})),
+        h(InfoBox,{label:"Blast Radius",value:triageStep.triage.blast_radius}),
+        h("div",{style:{marginTop:8}},h(InfoBox,{label:"Summary",value:triageStep.triage.summary})),
+        h("div",{style:{marginTop:8}},h(InfoBox,{label:"Routing Reasoning",value:triageStep.triage.routing_reasoning}))):null),
+
+    // SPECIALIST (real LLM output)
+    h(Section,{title:specialistStep?"\uD83D\uDD0D "+specialistStep.specialist.agent_name:"\uD83D\uDD0D Specialist",
+      visible:!!specialistStep,
+      subtitle:specialistStep?"Claude Sonnet \u00B7 "+specialistStep.elapsed_seconds+"s \u00B7 Confidence: "+(specialistStep.specialist.confidence*100).toFixed(0)+"%":""},
+      specialistStep?h("div",null,
+        h("div",{style:{fontSize:11,fontWeight:700,color:"#94A3B8",marginBottom:8}},"FINDINGS"),
+        specialistStep.specialist.findings.map((f,i)=>
+          h("div",{key:i,className:"sys",style:{display:"flex",gap:8,marginBottom:6,fontSize:12,color:"#CBD5E1"}},h("span",{style:{color:"#3B82F6"}},"\u25B8")," "+f)),
+        h("div",{style:{marginTop:12,fontSize:11,fontWeight:700,color:"#94A3B8",marginBottom:6}},"SUSPECTED COMPONENTS"),
+        h("div",{style:{display:"flex",gap:6,flexWrap:"wrap"}},
+          specialistStep.specialist.suspected_components.map((s,i)=>
+            h("span",{key:i,style:{background:"#7C3AED20",border:"1px solid #7C3AED40",color:"#A78BFA",padding:"3px 10px",borderRadius:6,fontSize:11}},s))),
+        specialistStep.specialist.recommended_next_steps.length>0?h("div",null,
+          h("div",{style:{marginTop:12,fontSize:11,fontWeight:700,color:"#94A3B8",marginBottom:6}},"NEXT STEPS"),
+          specialistStep.specialist.recommended_next_steps.map((s,i)=>
+            h("div",{key:i,className:"sys",style:{fontSize:12,color:"#64748B",marginBottom:4}},(i+1)+". "+s))):null):null),
+
+    // RCA (real LLM output)
+    h(Section,{title:"\uD83C\uDFAF Root Cause Analysis",visible:!!rcaStep,
+      subtitle:rcaStep?"Claude Sonnet + Neo4j \u00B7 "+rcaStep.elapsed_seconds+"s \u00B7 Confidence: "+(rcaStep.rca.confidence*100).toFixed(0)+"%":""},
+      rcaStep?h("div",null,
+        h("div",{style:{background:"#DC262610",border:"1px solid #DC262630",borderRadius:8,padding:14,marginBottom:16}},
+          h("div",{style:{fontSize:11,fontWeight:700,color:"#EF4444",marginBottom:4}},"ROOT CAUSE"),
+          h("div",{className:"sys",style:{fontSize:13,color:"#FECACA",lineHeight:1.6}},rcaStep.rca.root_cause)),
+        h("div",{style:{fontSize:11,fontWeight:700,color:"#94A3B8",marginBottom:10}},"CAUSAL CHAIN"),
+        h("div",{style:{position:"relative",paddingLeft:24}},
+          h("div",{style:{position:"absolute",left:10,top:8,bottom:8,width:2,background:"linear-gradient(180deg,#3B82F6,#EF4444)"}}),
+          rcaStep.rca.causal_chain.map((lk,i)=>
+            h("div",{key:i,style:{marginBottom:16,position:"relative"}},
+              h("div",{style:{position:"absolute",left:-19,top:4,width:12,height:12,borderRadius:"50%",background:i===0?"#3B82F6":i===rcaStep.rca.causal_chain.length-1?"#EF4444":"#8B5CF6",border:"2px solid #0A0E17"}}),
+              h("div",{className:"sys",style:{fontSize:12,fontWeight:600,color:"#E2E8F0"}},lk.source_event),
+              h("div",{style:{fontSize:10,color:"#64748B",margin:"2px 0"}},"\u2500\u2500["+lk.relationship+"]\u2500\u2500\u25B6"),
+              h("div",{className:"sys",style:{fontSize:12,fontWeight:600,color:"#E2E8F0"}},lk.target_event),
+              lk.evidence?h("div",{style:{fontSize:10,color:"#475569",marginTop:2}},"evidence: "+lk.evidence.substring(0,80)):null))),
+        rcaStep.rca.contributing_factors.length>0?h("div",{style:{marginTop:12}},
+          h("div",{style:{fontSize:11,fontWeight:700,color:"#94A3B8",marginBottom:6}},"CONTRIBUTING FACTORS"),
+          rcaStep.rca.contributing_factors.map((f,i)=>h("div",{key:i,className:"sys",style:{fontSize:12,color:"#94A3B8",marginBottom:3}},"\u2022 "+f))):null,
+        rcaStep.rca.runbook_references.length>0?h("div",{style:{marginTop:8,fontSize:11,color:"#64748B"}},"Runbook refs: "+rcaStep.rca.runbook_references.join(", ")):null):null),
+
+    // REMEDIATION (real LLM output)
+    h(Section,{title:"\uD83D\uDD27 Remediation Plan",visible:!!remStep,
+      subtitle:remStep?"Estimated: "+remStep.remediation.estimated_resolution_time:""},
+      remStep?remStep.remediation.actions.map((a,i)=>
+        h("div",{key:i,style:{background:"#111827",border:"1px solid "+(RISK_C[a.risk_level]||"#333")+"30",borderRadius:10,padding:16,marginBottom:10}},
+          h("div",{style:{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:10}},
+            h("div",{style:{display:"flex",alignItems:"center",gap:8}},
+              h("span",{style:{background:(RISK_C[a.risk_level]||"#333")+"20",color:RISK_C[a.risk_level]||"#999",padding:"2px 8px",borderRadius:4,fontSize:10,fontWeight:700,textTransform:"uppercase"}},a.risk_level+" risk"),
+              h("span",{className:"sys",style:{fontSize:12,fontWeight:600,color:"#E2E8F0"}},a.description)),
+            h("span",{style:{background:a.requires_approval?"#DC262620":"#16A34A20",color:a.requires_approval?"#FCA5A5":"#4ADE80",padding:"3px 10px",borderRadius:6,fontSize:10,fontWeight:700}},
+              a.requires_approval?"\uD83D\uDC64 NEEDS APPROVAL":"\u26A1 AUTO-EXECUTE")),
+          h("div",{style:{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}},
+            h("div",null,
+              h("div",{style:{fontSize:10,color:"#64748B",marginBottom:3}},"COMMAND"),
+              h("div",{style:{background:"#0D1117",borderRadius:6,padding:8,fontSize:10,color:"#22D3EE",wordBreak:"break-all"}},a.command||"\u2014")),
+            h("div",null,
+              h("div",{style:{fontSize:10,color:"#64748B",marginBottom:3}},"ROLLBACK"),
+              h("div",{style:{background:"#0D1117",borderRadius:6,padding:8,fontSize:10,color:"#F59E0B",wordBreak:"break-all"}},a.rollback_command||"\u2014"))))):null),
+
+    // COMPLETE
+    complete&&!running?h("div",{style:{background:"linear-gradient(135deg,#16A34A10,#3B82F610)",border:"1px solid #16A34A30",borderRadius:12,padding:24,textAlign:"center",marginTop:20}},
+      h("div",{style:{fontSize:32,marginBottom:8}},"\u2705"),
+      h("div",{className:"sys",style:{fontSize:16,fontWeight:700,color:"#4ADE80"}},"Pipeline Complete"),
+      h("div",{className:"sys",style:{fontSize:13,color:"#94A3B8",marginTop:4}},
+        "Total: "+complete.total_seconds+"s \u00B7 "+complete.steps+" agent steps \u00B7 "+complete.audit_log.length+" audit events"),
+      h("button",{onClick:reset,style:{marginTop:16,background:"#3B82F6",color:"#FFF",border:"none",borderRadius:8,padding:"10px 24px",cursor:"pointer",fontSize:13,fontWeight:600,fontFamily:"system-ui,sans-serif"}},"\u2190 Run Another Scenario")):null,
+
+    // Waiting state
+    running&&steps.length===0?h("div",{style:{textAlign:"center",padding:60}},
+      h("span",{className:"spinner",style:{width:32,height:32,borderWidth:3}}),
+      h("p",{className:"sys",style:{color:"#94A3B8",marginTop:16,fontSize:13}},"Connecting to pipeline...")):null
+  );
+
+  return h("div",null,header,
+    h("div",{style:{display:"grid",gridTemplateColumns:"280px 1fr",height:"calc(100vh - 65px)",overflow:"hidden"}},left,right));
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(h(App));
+</script>
+</body>
+</html>

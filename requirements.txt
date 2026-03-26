@@ -1,0 +1,15 @@
+langchain-core>=0.3.0,<0.4
+langchain-aws>=0.2.0,<0.3
+langchain-community>=0.3.0,<0.4
+langgraph>=0.2.0,<0.3
+boto3>=1.35.0
+opensearch-py>=2.7.0,<3.0
+neo4j>=5.0,<6.0
+pydantic>=2.0
+tenacity>=8.0
+structlog>=24.0
+tiktoken
+python-dateutil
+rich>=13.0
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0

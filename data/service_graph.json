@@ -1,0 +1,38 @@
+{
+  "services": [
+    {"name": "api-gateway", "type": "gateway", "team": "platform", "tier": "critical", "az": "multi-az"},
+    {"name": "user-service", "type": "microservice", "team": "identity", "tier": "critical", "az": "multi-az"},
+    {"name": "payment-api", "type": "microservice", "team": "payments", "tier": "critical", "az": "multi-az"},
+    {"name": "order-processor", "type": "microservice", "team": "orders", "tier": "critical", "az": "multi-az"},
+    {"name": "inventory-service", "type": "microservice", "team": "catalog", "tier": "high", "az": "us-east-1a,us-east-1c"},
+    {"name": "product-catalog", "type": "microservice", "team": "catalog", "tier": "high", "az": "multi-az"},
+    {"name": "notification-service", "type": "microservice", "team": "comms", "tier": "medium", "az": "us-east-1a"},
+    {"name": "checkout-ui", "type": "frontend", "team": "web", "tier": "critical", "az": "cloudfront"},
+    {"name": "postgres-primary", "type": "database", "team": "dba", "tier": "critical", "az": "us-east-1a"},
+    {"name": "postgres-replica", "type": "database", "team": "dba", "tier": "high", "az": "us-east-1b"},
+    {"name": "redis-cache", "type": "cache", "team": "platform", "tier": "high", "az": "us-east-1a"},
+    {"name": "kafka-cluster", "type": "messaging", "team": "platform", "tier": "critical", "az": "multi-az"},
+    {"name": "elasticsearch", "type": "search", "team": "platform", "tier": "medium", "az": "us-east-1a,us-east-1b"}
+  ],
+  "dependencies": [
+    {"source": "checkout-ui", "target": "api-gateway", "type": "CALLS", "protocol": "HTTPS", "criticality": "critical"},
+    {"source": "api-gateway", "target": "user-service", "type": "ROUTES_TO", "protocol": "gRPC", "criticality": "critical"},
+    {"source": "api-gateway", "target": "payment-api", "type": "ROUTES_TO", "protocol": "gRPC", "criticality": "critical"},
+    {"source": "api-gateway", "target": "order-processor", "type": "ROUTES_TO", "protocol": "gRPC", "criticality": "critical"},
+    {"source": "api-gateway", "target": "product-catalog", "type": "ROUTES_TO", "protocol": "gRPC", "criticality": "high"},
+    {"source": "payment-api", "target": "postgres-primary", "type": "READS_FROM", "protocol": "TCP/5432", "criticality": "critical"},
+    {"source": "payment-api", "target": "kafka-cluster", "type": "PUBLISHES_TO", "protocol": "TCP/9092", "criticality": "high"},
+    {"source": "payment-api", "target": "redis-cache", "type": "CACHES_IN", "protocol": "TCP/6379", "criticality": "medium"},
+    {"source": "order-processor", "target": "postgres-primary", "type": "READS_FROM", "protocol": "TCP/5432", "criticality": "critical"},
+    {"source": "order-processor", "target": "kafka-cluster", "type": "CONSUMES_FROM", "protocol": "TCP/9092", "criticality": "critical"},
+    {"source": "order-processor", "target": "inventory-service", "type": "CALLS", "protocol": "gRPC", "criticality": "high"},
+    {"source": "user-service", "target": "postgres-primary", "type": "READS_FROM", "protocol": "TCP/5432", "criticality": "critical"},
+    {"source": "user-service", "target": "redis-cache", "type": "CACHES_IN", "protocol": "TCP/6379", "criticality": "medium"},
+    {"source": "inventory-service", "target": "postgres-replica", "type": "READS_FROM", "protocol": "TCP/5432", "criticality": "high"},
+    {"source": "inventory-service", "target": "redis-cache", "type": "CACHES_IN", "protocol": "TCP/6379", "criticality": "medium"},
+    {"source": "product-catalog", "target": "elasticsearch", "type": "QUERIES", "protocol": "HTTPS/9200", "criticality": "high"},
+    {"source": "product-catalog", "target": "inventory-service", "type": "CALLS", "protocol": "gRPC", "criticality": "high"},
+    {"source": "notification-service", "target": "kafka-cluster", "type": "CONSUMES_FROM", "protocol": "TCP/9092", "criticality": "medium"},
+    {"source": "postgres-replica", "target": "postgres-primary", "type": "REPLICATES_FROM", "protocol": "WAL/5432", "criticality": "critical"}
+  ]
+}
